@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>for you ♥</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #050508;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+            font-family: 'Inter', sans-serif;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+    </style>
+</head>
+<body class="relative bg-[#050508] text-zinc-100">
+
+    <!-- Lienzo principal de renderizado ASCII 3D -->
+    <canvas id="asciiBouquetCanvas"></canvas>
+
+    <!-- Controles opcionales no intrusivos (pausar/reanudar y restablecer rotación) -->
+    <div id="optionalControls" class="fixed top-3 right-3 sm:top-4 sm:right-4 z-20 flex items-center gap-2 opacity-75 hover:opacity-100 transition-opacity duration-300">
+        <button id="pauseBtn" title="Pausar / Reanudar" class="p-2 sm:p-2.5 rounded-xl bg-zinc-900/80 border border-zinc-800 text-zinc-300 hover:text-pink-400 hover:border-pink-500/40 backdrop-blur-md shadow-lg transition active:scale-95">
+            <svg id="pauseSvg" xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+            <svg id="playSvg" xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+        </button>
+        <button id="resetRotBtn" title="Restablecer giro/inclinación" class="px-2.5 py-2 sm:px-3 sm:py-2.5 rounded-xl bg-zinc-900/80 border border-zinc-800 text-zinc-300 hover:text-pink-400 hover:border-pink-500/40 backdrop-blur-md shadow-lg transition active:scale-95 text-xs font-medium">
+            Reset
+        </button>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * CONSTANTES Y PALETAS EXACTAS DEL SCRIPT ORIGINAL DE PYTHON
+         * ============================================================================
+         */
+        const FPS = 24;
+        const SPIN_SPEED = 0.6;
+        const TILT = 0.30;
+        const CAM_DIST = 4.0;
+        const MESSAGE = "for you ♥";
+        const NUM_HEARTS = 18;
+
+        const WHITE = [244, 248, 251, 254, 255, 231];
+        const PINK = [125, 162, 168, 205, 211, 218, 225];
+        const RED = [52, 88, 124, 160, 196, 203];
+        const PURPLE = [54, 91, 97, 134, 140, 183];
+        const YELLOW = [136, 178, 214, 220, 226, 229];
+        const ORANGE = [130, 166, 202, 208, 214, 216];
+        const GOLD_CENTER = [94, 136, 178, 214, 220];
+        const DARK_CENTER = [52, 58, 94, 130, 136];
+        const GREENS = [22, 28, 28, 34, 35, 71, 77, 114];
+        const PAPER = [101, 144, 187, 223, 230, 231];
+        const RIBBON = [88, 125, 161, 197, 204, 211];
+        const HEART_COLORS = [161, 197, 204, 205, 211, 218];
+        const MSG_COLORS = [161, 168, 205, 211, 218, 225, 218, 211, 205, 168];
+
+        const SHADE = ".:-=+*%@";
+        const PETAL_SHADE = "+*#%";
+        const PIVOT_Y = 0.2;
+
+        // Vector de luz normalizado: _L = (-0.45, 0.6, 0.66)
+        const _L = [-0.45, 0.6, 0.66];
+        const _n = Math.hypot(_L[0], _L[1], _L[2]);
+        const LX = _L[0] / _n;
+        const LY = _L[1] / _n;
+        const LZ = _L[2] / _n;
+
+        const DISC_TYPES = [
+            [WHITE, GOLD_CENTER, 13],
+            [PINK, GOLD_CENTER, 8],
+            [RED, DARK_CENTER, 6],
+            [PURPLE, GOLD_CENTER, 7],
+            [YELLOW, DARK_CENTER, 12],
+            [ORANGE, DARK_CENTER, 9]
+        ];
+        const TULIP_COLORS = [RED, PINK, YELLOW];
+
+        /**
+         * ============================================================================
+         * CONVERSIÓN DE COLORES ANSI 256 A RGB CSS
+         * ============================================================================
+         */
+        const ANSI_256_RGB = new Array(256);
+        (function buildAnsi256Table() {
+            const base16 = [
+                "#000000", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#c0c0c0",
+                "#808080", "#ff0000", "#00ff00", "#ffff00", "#0000ff", "#ff00ff", "#00ffff", "#ffffff"
+            ];
+            for (let i = 0; i < 16; i++) ANSI_256_RGB[i] = base16[i];
+
+            const levels = [0, 95, 135, 175, 215, 255];
+            for (let i = 16; i < 232; i++) {
+                const idx = i - 16;
+                const r = levels[Math.floor(idx / 36)];
+                const g = levels[Math.floor((idx % 36) / 6)];
+                const b = levels[idx % 6];
+                ANSI_256_RGB[i] = `rgb(${r},${g},${b})`;
+            }
+            for (let i = 232; i < 256; i++) {
+                const gray = 8 + (i - 232) * 10;
+                ANSI_256_RGB[i] = `rgb(${gray},${gray},${gray})`;
+            }
+        })();
+
+        /**
+         * ============================================================================
+         * GENERADOR ALEATORIO CON SEMILLA (Equivalente a random.Random(21))
+         * ============================================================================
+         */
+        function createSeededRandom(seed) {
+            let s = seed >>> 0;
+            return {
+                random() {
+                    s = (s * 1664525 + 1013904223) >>> 0;
+                    return s / 4294967296;
+                },
+                uniform(min, max) {
+                    return min + (max - min) * this.random();
+                }
+            };
+        }
+
+        /**
+         * ============================================================================
+         * FUNCIONES AUXILIARES VECTORIALES (norm, cross, basis, add)
+         * ============================================================================
+         */
+        function norm(v) {
+            const m = Math.hypot(v[0], v[1], v[2]) || 1.0;
+            return [v[0] / m, v[1] / m, v[2] / m];
+        }
+
+        function cross(a, b) {
+            return [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0]
+            ];
+        }
+
+        function basis(axis) {
+            const helper = Math.abs(axis[1]) < 0.9 ? [0.0, 1.0, 0.0] : [1.0, 0.0, 0.0];
+            const u = norm(cross(helper, axis));
+            return [u, cross(axis, u)];
+        }
+
+        function add(p, d, k) {
+            return [p[0] + d[0] * k, p[1] + d[1] * k, p[2] + d[2] * k];
+        }
+
+        /**
+         * ============================================================================
+         * CONSTRUCCIÓN DE LA ESCENA: build_scene() CON SEMILLA 21
+         * ============================================================================
+         */
+        function buildScene() {
+            const rnd = createSeededRandom(21);
+            const pts = [];
+            const neck = [0.0, -0.12, 0.0];
+
+            const C = [0.0, 0.12, 0.0];
+            const D = 0.64;
+            const N = 10;
+            const golden = Math.PI * (3 - Math.sqrt(5));
+            const heads = [];
+
+            for (let i = 0; i < N; i++) {
+                const el = ((88 - 60 * Math.sqrt(i / (N - 1))) * Math.PI) / 180;
+                const az = i * golden;
+                const d = [
+                    Math.cos(el) * Math.cos(az),
+                    Math.sin(el),
+                    Math.cos(el) * Math.sin(az)
+                ];
+                const pos = add(C, d, D * rnd.uniform(0.92, 1.05));
+                heads.push([pos, norm(d)]);
+            }
+
+            const tulipSlots = new Set([3, 8]);
+            const flowers = [];
+            let discI = 0;
+
+            heads.forEach(([pos, axis], idx) => {
+                const base = add(pos, axis, -0.03);
+                for (let j = 0; j < 70; j++) {
+                    const t = j / 69;
+                    const p = [
+                        base[0] + (neck[0] - base[0]) * t,
+                        base[1] + (neck[1] - base[1]) * t,
+                        base[2] + (neck[2] - base[2]) * t
+                    ];
+                    pts.push([p[0], p[1], p[2], axis[0], 0.0, axis[2], GREENS, -0.15, true, null]);
+                }
+
+                if (tulipSlots.has(idx)) {
+                    let nT = 0;
+                    tulipSlots.forEach((k) => { if (k < idx) nT++; });
+                    flowers.push([
+                        pos,
+                        "tulip",
+                        TULIP_COLORS[nT % TULIP_COLORS.length],
+                        null,
+                        0,
+                        0.11,
+                        rnd.uniform(0, 6.28)
+                    ]);
+                } else {
+                    const [petals, center, nPet] = DISC_TYPES[discI % DISC_TYPES.length];
+                    discI++;
+                    flowers.push([
+                        pos,
+                        "disc",
+                        petals,
+                        center,
+                        nPet,
+                        rnd.uniform(0.12, 0.14),
+                        rnd.uniform(0, 6.28)
+                    ]);
+                }
+            });
+
+            // 8 hojas
+            for (let i = 0; i < 8; i++) {
+                const a = ((i + 0.4) / 8) * 2 * Math.PI;
+                const c = Math.cos(a);
+                const s = Math.sin(a);
+                const base = [0.26 * c, 0.30, 0.26 * s];
+                const d = norm([c, 0.15, s]);
+                const side = [-s, 0.0, c];
+                const n = norm(cross(side, d));
+                const L = 0.30;
+                const W = 0.07;
+
+                for (let ti = 0; ti < 32; ti++) {
+                    const t = ti / 31;
+                    for (let wi = -5; wi <= 5; wi++) {
+                        const w = wi / 5;
+                        const curl = 0.025 * w * w;
+                        const sinPiT = Math.sin(Math.PI * t);
+                        const p = [
+                            base[0] + d[0] * L * t + side[0] * W * sinPiT * w + n[0] * curl,
+                            base[1] + d[1] * L * t - 0.10 * t * t + n[1] * curl,
+                            base[2] + d[2] * L * t + side[2] * W * sinPiT * w + n[2] * curl
+                        ];
+                        const rib = wi === 0 ? -0.25 : 0.0;
+                        pts.push([p[0], p[1], p[2], n[0], n[1], n[2], GREENS, rib, true, null]);
+                    }
+                }
+            }
+
+            // Cono de papel con pliegue y onda superior
+            const y0 = -0.20, y1 = 0.30, r0 = 0.06, r1 = 0.36;
+            const k = (r1 - r0) / (y1 - y0);
+            const rings = 50;
+            for (let i = 0; i < rings; i++) {
+                const t = i / (rings - 1);
+                const r = r0 + (r1 - r0) * t;
+                const count = Math.max(8, Math.floor(170 * r));
+                for (let j = 0; j < count; j++) {
+                    const ph = ((j + rnd.random()) / count) * 2 * Math.PI;
+                    const c = Math.cos(ph);
+                    const s = Math.sin(ph);
+                    let y = y0 + (y1 - y0) * t;
+                    if (t > 0.9) {
+                        y += 0.03 * Math.sin(9 * ph);
+                    }
+                    const fold = 0.3 * (Math.abs(Math.sin(5 * ph)) - 0.6);
+                    const nn = norm([c, -k, s]);
+                    pts.push([r * c, y, r * s, nn[0], nn[1], nn[2], PAPER, fold, false, null]);
+                }
+            }
+
+            // 7 tallos inferiores
+            for (let i = 0; i < 7; i++) {
+                const a = (i / 7) * 2 * Math.PI;
+                const sx = 0.025 * Math.cos(a);
+                const sz = 0.025 * Math.sin(a);
+                for (let j = 0; j < 40; j++) {
+                    const t = j / 39;
+                    pts.push([
+                        sx * (1 + 1.2 * t),
+                        -0.20 - 0.30 * t,
+                        sz * (1 + 1.2 * t),
+                        Math.cos(a),
+                        0.0,
+                        Math.sin(a),
+                        GREENS,
+                        -0.1,
+                        true,
+                        null
+                    ]);
+                }
+            }
+
+            // Cinta alrededor del cono y lazo con nudo
+            const by = -0.12;
+            const br = r0 + k * (by - y0) + 0.01;
+            for (let j = 0; j < 90; j++) {
+                const ph = (j / 90) * 2 * Math.PI;
+                for (const dy of [-0.012, 0.0, 0.012]) {
+                    pts.push([
+                        br * Math.cos(ph),
+                        by + dy,
+                        br * Math.sin(ph),
+                        Math.cos(ph),
+                        0.0,
+                        Math.sin(ph),
+                        RIBBON,
+                        0.0,
+                        false,
+                        null
+                    ]);
+                }
+            }
+
+            const knot = [0.0, by, br + 0.01];
+            for (const side of [-1, 1]) {
+                for (let j = 0; j < 70; j++) {
+                    const a = (j / 70) * 2 * Math.PI;
+                    const lx = side * (0.07 + 0.07 * Math.cos(a));
+                    const ly = 0.04 * Math.sin(a) + 0.02 * (0.07 + 0.07 * Math.cos(a)) / 0.14;
+                    for (const fill of [1.0, 0.7]) {
+                        pts.push([
+                            knot[0] + lx * fill,
+                            knot[1] + ly * fill,
+                            knot[2] + 0.01,
+                            side * 0.3,
+                            0.2,
+                            0.93,
+                            RIBBON,
+                            0.1,
+                            true,
+                            null
+                        ]);
+                    }
+                }
+                for (let j = 0; j < 30; j++) {
+                    const t = j / 29;
+                    pts.push([
+                        knot[0] + side * 0.06 * t,
+                        knot[1] - 0.15 * t,
+                        knot[2] + 0.015,
+                        side * 0.2,
+                        0.0,
+                        0.98,
+                        RIBBON,
+                        -0.05 + 0.05 * Math.sin(t * 9),
+                        true,
+                        null
+                    ]);
+                }
+            }
+
+            for (const dx of [-0.01, 0.0, 0.01]) {
+                pts.push([dx, by, knot[2] + 0.02, 0, 0, 1, RIBBON, 0.2, true, "@"]);
+            }
+
+            // 90 babies
+            const babies = [];
+            for (let i = 0; i < 90; i++) {
+                const a = rnd.random() * 2 * Math.PI;
+                const el = rnd.uniform(0.3, 1.4);
+                const rr = rnd.uniform(0.40, 0.58);
+                babies.push([
+                    rr * Math.cos(a) * Math.cos(el),
+                    C[1] + rr * Math.sin(el),
+                    rr * Math.sin(a) * Math.cos(el),
+                    rnd.uniform(0, 6.28)
+                ]);
+            }
+
+            // 30 sparkles
+            const sparkles = [];
+            for (let i = 0; i < 30; i++) {
+                const a = rnd.random() * 2 * Math.PI;
+                const rr = rnd.uniform(0.75, 0.95);
+                sparkles.push([
+                    rr * Math.cos(a),
+                    rnd.uniform(-0.3, 1.0),
+                    rr * Math.sin(a),
+                    rnd.uniform(0, 6.28),
+                    rnd.uniform(1.5, 4.0)
+                ]);
+            }
+
+            return { pts, flowers, babies, sparkles };
+        }
+
+        /**
+         * ============================================================================
+         * ACTUALIZACIÓN DE CORAZONES: update_hearts(hearts, dt)
+         * ============================================================================
+         */
+        function updateHearts(hearts, dt) {
+            while (hearts.length < NUM_HEARTS) {
+                hearts.push([
+                    Math.random(),
+                    1.0 + Math.random(),
+                    0.03 + Math.random() * 0.05,
+                    Math.random() * 6.28,
+                    HEART_COLORS[Math.floor(Math.random() * HEART_COLORS.length)]
+                ]);
+            }
+            for (let i = 0; i < hearts.length; i++) {
+                const h = hearts[i];
+                h[1] -= h[2] * dt;
+                if (h[1] < 0) {
+                    h[0] = Math.random();
+                    h[1] = 1.0;
+                    h[4] = HEART_COLORS[Math.floor(Math.random() * HEART_COLORS.length)];
+                }
+            }
+        }
+
+        /**
+         * ============================================================================
+         * MOTOR DE RENDERIZADO EN CANVAS RESPETANDO CUADRÍCULA Y PROPORCIÓN DE TERMINAL
+         * ============================================================================
+         */
+        const canvas = document.getElementById("asciiBouquetCanvas");
+        const ctx = canvas.getContext("2d", { alpha: false });
+        const scene = buildScene();
+        const hearts = [];
+
+        let isPaused = false;
+        let simTime = 0;
+        let lastTickTime = performance.now();
+        let manualAngleOffset = 0;
+        let manualTiltOffset = 0;
+
+        let cols = 80;
+        let rows = 30;
+        let charW = 8;
+        let charH = 16;
+        let fontSize = 14;
+        let chars = [];
+        let colors = [];
+        let zbuf = [];
+
+        function allocateGrid(c, r) {
+            chars = Array.from({ length: r }, () => new Array(c).fill(" "));
+            colors = Array.from({ length: r }, () => new Int32Array(c));
+            zbuf = Array.from({ length: r }, () => new Float32Array(c).fill(-1e9));
+        }
+
+        function resizeTerminalGrid() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+
+            canvas.width = Math.floor(width * dpr);
+            canvas.height = Math.floor(height * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+            // Calcula tamaño de celda tipo terminal (relación ~1:2 ancho/alto)
+            const minDim = Math.min(width, height);
+            fontSize = Math.max(8, Math.min(16, Math.floor(minDim / 40)));
+            ctx.font = `600 ${fontSize}px "Fira Code", "Consolas", "Courier New", monospace`;
+            const measuredW = ctx.measureText("M").width;
+            charW = Math.max(5.0, measuredW);
+            charH = Math.round(charW * 2.0);
+
+            cols = Math.max(20, Math.floor(width / charW));
+            rows = Math.max(12, Math.floor(height / charH));
+            allocateGrid(cols, rows);
+        }
+
+        window.addEventListener("resize", resizeTerminalGrid);
+        resizeTerminalGrid();
+
+        function renderSceneGrid(t) {
+            const { pts, flowers, babies, sparkles } = scene;
+
+            for (let r = 0; r < rows; r++) {
+                chars[r].fill(" ");
+                colors[r].fill(0);
+                zbuf[r].fill(-1e9);
+            }
+
+            const viewRows = rows - 2;
+            const scale = Math.max(1.0, Math.min((viewRows - 2) / 1.45, (cols - 2) / 2.7));
+            const sxScale = scale * 2.0;
+            const cx = cols / 2;
+            const cy = 1 + 0.78 * scale;
+
+            const ang = t * SPIN_SPEED + manualAngleOffset;
+            const tilt = TILT + manualTiltOffset;
+            const ca = Math.cos(ang), sa = Math.sin(ang);
+            const ct = Math.cos(tilt), st = Math.sin(tilt);
+
+            function project(x, y, z) {
+                const xr = x * ca - z * sa;
+                const zr = x * sa + z * ca;
+                const yp = y - PIVOT_Y;
+                const yt = yp * ct - zr * st;
+                const zt = yp * st + zr * ct;
+                const f = CAM_DIST / (CAM_DIST - zt);
+                return [Math.floor(cx + xr * f * sxScale), Math.floor(cy - yt * f * scale), zt];
+            }
+
+            function projectF(x, y, z) {
+                const xr = x * ca - z * sa;
+                const zr = x * sa + z * ca;
+                const yp = y - PIVOT_Y;
+                const yt = yp * ct - zr * st;
+                const zt = yp * st + zr * ct;
+                const f = CAM_DIST / (CAM_DIST - zt);
+                return [cx + xr * f * sxScale, cy - yt * f * scale, zt, f];
+            }
+
+            function plot(col, row, z, ch, color) {
+                if (row >= 0 && row < viewRows && col >= 0 && col < cols && z > zbuf[row][col]) {
+                    zbuf[row][col] = z;
+                    chars[row][col] = ch;
+                    colors[row][col] = color;
+                }
+            }
+
+            // Corazones con deriva 0.015 * sin(t * 1.2 + phase)
+            for (let i = 0; i < hearts.length; i++) {
+                const [hx, hy, , phase, color] = hearts[i];
+                let col = Math.floor((hx + 0.015 * Math.sin(t * 1.2 + phase)) * cols) % cols;
+                if (col < 0) col += cols;
+                plot(col, Math.floor(hy * viewRows), -50, "♥", color);
+            }
+
+            // Puntos 3D sombreados (tallos, hojas, papel, cinta, lazo)
+            for (let i = 0; i < pts.length; i++) {
+                const [x, y, z, nx, ny, nz, pal, tone, twoSided, override] = pts[i];
+                const [col, row, zt] = project(x, y, z);
+
+                const nxr = nx * ca - nz * sa;
+                const nzr = nx * sa + nz * ca;
+                const nyt = ny * ct - nzr * st;
+                const nzt = ny * st + nzr * ct;
+
+                let dot = nxr * LX + nyt * LY + nzt * LZ;
+                if (twoSided && dot < 0) {
+                    dot = -dot * 0.55;
+                }
+
+                let b = 0.25 + 0.75 * Math.max(0.0, dot) + tone;
+                b = Math.min(0.999, Math.max(0.0, b));
+
+                let ch;
+                if (override === "P") {
+                    ch = PETAL_SHADE[Math.floor(b * PETAL_SHADE.length)];
+                } else {
+                    ch = override || SHADE[Math.floor(b * SHADE.length)];
+                }
+
+                const color = pal[Math.floor(b * pal.length)];
+                plot(col, row, zt, ch, color);
+            }
+
+            // Flores tipo "disc" y "tulip"
+            for (let i = 0; i < flowers.length; i++) {
+                const [[x, y, z], kind, pal, cpal, nPet, R, seed] = flowers[i];
+                const [fx, fy, zt, f] = projectF(x, y, z);
+                const rx = R * f * sxScale;
+                const ry = R * f * scale;
+                const dim = -0.4 * (1 - Math.min(1.0, Math.max(0.0, (zt + 0.6) / 1.2)));
+                const rot = seed + ang * 0.7;
+
+                const rMin = Math.floor(fy - ry) - 1;
+                const rMax = Math.floor(fy + ry) + 2;
+                const cMin = Math.floor(fx - rx) - 1;
+                const cMax = Math.floor(fx + rx) + 2;
+
+                for (let row = rMin; row < rMax; row++) {
+                    const dy = (row + 0.5 - fy) / ry;
+                    for (let col = cMin; col < cMax; col++) {
+                        const dx = (col + 0.5 - fx) / rx;
+                        if (kind === "disc") {
+                            const s = Math.hypot(dx, dy);
+                            if (s > 1.0) continue;
+
+                            if (s < 0.3) {
+                                let b = 0.55 - 0.35 * dx - 0.35 * dy + dim;
+                                b = Math.min(0.999, Math.max(0.0, b));
+                                plot(col, row, zt + 0.06, s < 0.17 ? "@" : "o", cpal[Math.floor(b * cpal.length)]);
+                                continue;
+                            }
+
+                            const ph = Math.atan2(dy, dx);
+                            const reach = 0.32 + 0.68 * Math.pow(Math.abs(Math.cos(nPet * (ph + rot) / 2)), 0.7);
+                            if (s > reach) continue;
+
+                            const edge = s > reach - 0.14 ? -0.22 : 0.0;
+                            let b = 0.62 - 0.22 * dx - 0.28 * dy + 0.12 * s + edge + dim;
+                            b = Math.min(0.999, Math.max(0.0, b));
+                            plot(
+                                col,
+                                row,
+                                zt + 0.04 * (1 - s),
+                                PETAL_SHADE[Math.floor(b * PETAL_SHADE.length)],
+                                pal[Math.floor(b * pal.length)]
+                            );
+                        } else {
+                            const v = (1 - dy) / 2;
+                            if (v < 0 || v > 1) continue;
+                            const hw = 0.62 * Math.sin(Math.PI * 0.5 * Math.min(1.0, v * 1.5 + 0.05));
+                            if (hw <= 0 || Math.abs(dx) > hw) continue;
+
+                            const xn = dx / hw;
+                            if (v > 0.72 + 0.28 * Math.pow(Math.cos(1.5 * Math.PI * xn), 2)) continue;
+
+                            const seam = (Math.abs(Math.abs(xn) - 0.33) < 0.12 && v > 0.3) ? -0.25 : 0.0;
+                            let b = 0.55 - 0.3 * xn + 0.1 * v + seam + dim;
+                            b = Math.min(0.999, Math.max(0.0, b));
+                            plot(
+                                col,
+                                row,
+                                zt + 0.03,
+                                PETAL_SHADE[Math.floor(b * PETAL_SHADE.length)],
+                                pal[Math.floor(b * pal.length)]
+                            );
+                        }
+                    }
+                }
+            }
+
+            // 90 babies
+            for (let i = 0; i < babies.length; i++) {
+                const [x, y, z, phase] = babies[i];
+                const [col, row, zt] = project(x, y, z);
+                const star = Math.sin(t * 2 + phase) > 0.6;
+                plot(col, row, zt + 0.02, star ? "*" : "·", star ? 231 : 255);
+            }
+
+            // 30 sparkles
+            for (let i = 0; i < sparkles.length; i++) {
+                const [x, y, z, phase, speed] = sparkles[i];
+                const [col, row, zt] = project(x, y, z);
+                const tw = Math.sin(t * speed + phase);
+                if (tw > 0.85) {
+                    plot(col, row, zt, "*", 231);
+                } else if (tw > 0.4) {
+                    plot(col, row, zt, "+", 225);
+                } else if (tw > 0.0) {
+                    plot(col, row, zt, "·", 218);
+                }
+            }
+
+            // Mensaje animado en mrow = rows - 2
+            const mrow = rows - 2;
+            const start = Math.max(0, Math.floor((cols - MESSAGE.length) / 2));
+            const shift = Math.floor(t * 6);
+            for (let i = 0; i < MESSAGE.length; i++) {
+                if (start + i < cols) {
+                    chars[mrow][start + i] = MESSAGE[i];
+                    colors[mrow][start + i] = MSG_COLORS[(i + shift) % MSG_COLORS.length];
+                }
+            }
+
+            // Hint vacío para no dibujar nada en la última fila (rows - 1)
+            const hint = "";
+            const hstart = Math.max(0, Math.floor((cols - hint.length) / 2));
+            for (let i = 0; i < hint.length; i++) {
+                if (hstart + i < cols) {
+                    chars[rows - 1][hstart + i] = hint[i];
+                    colors[rows - 1][hstart + i] = 255;
+                }
+            }
+
+            // Dibujar en canvas
+            ctx.fillStyle = "#050508";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.font = `600 ${fontSize}px "Fira Code", "Consolas", "Courier New", monospace`;
+            ctx.textBaseline = "top";
+
+            const offsetX = Math.max(0, (window.innerWidth - cols * charW) / 2);
+            const offsetY = Math.max(0, (window.innerHeight - rows * charH) / 2);
+
+            let lastColor = -1;
+            for (let r = 0; r < rows; r++) {
+                const yPos = offsetY + r * charH;
+                const rc = chars[r];
+                const rcol = colors[r];
+                for (let c = 0; c < cols; c++) {
+                    const ch = rc[c];
+                    if (ch === " ") continue;
+                    const colCode = rcol[c];
+                    if (colCode !== lastColor) {
+                        ctx.fillStyle = ANSI_256_RGB[colCode] || "#ffffff";
+                        lastColor = colCode;
+                    }
+                    ctx.fillText(ch, offsetX + c * charW, yPos);
+                }
+            }
+        }
+
+        // Bucle sincronizado a FPS = 24
+        const frameInterval = 1000 / FPS;
+        let accumulator = 0;
+        renderSceneGrid(simTime);
+
+        function tick(now) {
+            const elapsedMs = now - lastTickTime;
+            lastTickTime = now;
+
+            if (!isPaused) {
+                accumulator += Math.min(elapsedMs, 250);
+                while (accumulator >= frameInterval) {
+                    const dt = frameInterval / 1000;
+                    simTime += dt;
+                    updateHearts(hearts, dt);
+                    accumulator -= frameInterval;
+                }
+            }
+
+            renderSceneGrid(simTime);
+            requestAnimationFrame(tick);
+        }
+
+        requestAnimationFrame(tick);
+
+        /**
+         * ============================================================================
+         * INTERACCIÓN OPCIONAL DE RATÓN / TÁCTIL Y PAUSA SIN ALTERAR COMPORTAMIENTO BASE
+         * ============================================================================
+         */
+        const pauseBtn = document.getElementById("pauseBtn");
+        const pauseSvg = document.getElementById("pauseSvg");
+        const playSvg = document.getElementById("playSvg");
+        const resetRotBtn = document.getElementById("resetRotBtn");
+
+        function setPausedState(nextState) {
+            isPaused = nextState;
+            pauseSvg.classList.toggle("hidden", isPaused);
+            playSvg.classList.toggle("hidden", !isPaused);
+        }
+
+        pauseBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            setPausedState(!isPaused);
+        });
+
+        resetRotBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            manualAngleOffset = 0;
+            manualTiltOffset = 0;
+        });
+
+        let dragging = false;
+        let lastX = 0, lastY = 0;
+
+        canvas.addEventListener("pointerdown", (e) => {
+            dragging = true;
+            lastX = e.clientX;
+            lastY = e.clientY;
+        });
+
+        window.addEventListener("pointermove", (e) => {
+            if (!dragging) return;
+            const dx = e.clientX - lastX;
+            const dy = e.clientY - lastY;
+            manualAngleOffset += dx * 0.008;
+            manualTiltOffset += dy * 0.005;
+            lastX = e.clientX;
+            lastY = e.clientY;
+        });
+
+        window.addEventListener("pointerup", () => {
+            dragging = false;
+        });
+    </script>
+</body>
+</html>
